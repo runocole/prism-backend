@@ -86,8 +86,8 @@ def import_blacklist(data: bytes, filename: str, added_by=None) -> dict:
     cols, start = _find_columns(rows)
     get = lambda row, field: row[cols[field]] if field in cols and cols[field] < len(row) else ""
 
-    existing_phones = {_phone_key(p) for p in Blacklist.objects.exclude(phone="").values_list("phone", flat=True)}
-    existing_names = {n.strip().lower() for n in Blacklist.objects.values_list("name", flat=True)}
+    from .blacklist_dedupe import find_existing, merge_into
+    entries = list(Blacklist.objects.order_by("created_at", "id"))
 
     created, skipped = 0, 0
     for row in rows[start:]:
@@ -95,21 +95,22 @@ def import_blacklist(data: bytes, filename: str, added_by=None) -> dict:
         if not name:
             continue
         phone = get(row, "phone")
-        key = _phone_key(phone)
-        if (key and key in existing_phones) or (not key and name.lower() in existing_names):
+        email = get(row, "email")[:254] if "@" in get(row, "email") else ""
+        role, reason = get(row, "role")[:255], get(row, "reason")
+        match = find_existing(name, phone, email, entries=entries)
+        if match:
+            # Already listed: fill in anything missing, don't add them twice
+            merge_into(match, phone=phone, email=email, role=role, reason=reason)
             skipped += 1
             continue
-        Blacklist.objects.create(
+        entries.append(Blacklist.objects.create(
             name=name[:255],
             phone=phone[:50],
-            email=get(row, "email")[:254] if "@" in get(row, "email") else "",
-            role=get(row, "role")[:255],
-            reason=get(row, "reason") or "Imported from list",
+            email=email,
+            role=role,
+            reason=reason or "Imported from list",
             added_by=added_by,
-        )
-        if key:
-            existing_phones.add(key)
-        existing_names.add(name.lower())
+        ))
         created += 1
 
     return {"created": created, "skipped": skipped}

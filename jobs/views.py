@@ -519,10 +519,33 @@ class BlacklistListCreateView(APIView):
         return success(BlacklistSerializer(entries, many=True).data)
 
     def post(self, request):
+        from .blacklist_dedupe import find_existing, merge_into
         serializer = BlacklistSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
+        d = serializer.validated_data
+        existing = find_existing(d["name"], d.get("phone", ""), d.get("email", ""))
+        if existing:
+            # Same person already listed: update that entry instead of adding a second one
+            merge_into(existing, phone=d.get("phone", ""), email=d.get("email", ""),
+                       role=d.get("role", ""), reason=d.get("reason", ""))
+            data = BlacklistSerializer(existing).data
+            data["already_listed"] = True
+            return success(data)
         entry = serializer.save(added_by=request.user)
         return success(BlacklistSerializer(entry).data, status.HTTP_201_CREATED)
+
+
+class BlacklistDedupeView(APIView):
+    """POST /api/v1/jobs/blacklist/dedupe/ — merge everyone listed more than once."""
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        from .blacklist_dedupe import remove_duplicates
+        groups = remove_duplicates(apply=True)
+        return success({
+            "removed": sum(len(d) for _, d in groups),
+            "people": [k.name for k, _ in groups],
+        })
 
 
 class BlacklistDetailView(APIView):

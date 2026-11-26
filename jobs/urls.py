@@ -9,6 +9,7 @@ from .views import (
     BlacklistListCreateView,
     BlacklistDetailView,
     BlacklistImportView,
+    BlacklistDedupeView,
     ScreenJobView,
     ManualScreenInView,
     ManualScreenOutView,
@@ -53,5 +54,6 @@ urlpatterns = [
 
     path("blacklist/", BlacklistListCreateView.as_view(), name="blacklist-list-create"),
     path("blacklist/import/", BlacklistImportView.as_view(), name="blacklist-import"),
+    path("blacklist/dedupe/", BlacklistDedupeView.as_view(), name="blacklist-dedupe"),
     path("blacklist/<int:pk>/", BlacklistDetailView.as_view(), name="blacklist-detail"),
 ]
