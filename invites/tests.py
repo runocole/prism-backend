@@ -96,3 +96,39 @@ class EmailReliabilityTests(TestCase):
         self.assertTrue(bg.called)
         # its link works again
         self.assertNotEqual(self.client.get(f"/api/v1/invites/validate/{inv.token}/").json().get("code"), "expired")
+
+
+class InviteListTests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.client.force_authenticate(User.objects.create_user("hr@example.com", "pw-12345678"))
+        self.test = Test.objects.create(title="BDE", duration_mins=40)
+
+    def _row(self, inv):
+        return [i for i in self.client.get("/api/v1/invites/").json()["data"] if i["id"] == inv.id][0]
+
+    def test_overdue_pending_becomes_expired(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        old = Invite.objects.create(test=self.test, candidate_name="A", candidate_email="a@example.com",
+                                    expires_at=timezone.now() - timedelta(days=30))
+        fresh = Invite.objects.create(test=self.test, candidate_name="B", candidate_email="b@example.com",
+                                      expires_at=timezone.now() + timedelta(days=1))
+        self.assertEqual(self._row(old)["status"], "expired")
+        self.assertEqual(self._row(fresh)["status"], "pending")
+        old.refresh_from_db()
+        self.assertEqual(old.status, "expired")
+
+    @mock.patch("invites.views.run_in_background")
+    def test_phone_from_batch_line_or_application(self, _bg):
+        from jobs.models import Application, JobPost
+        job = JobPost.objects.create(title="BDE")
+        r = self.client.post("/api/v1/invites/batch/", {"test_id": self.test.id, "job_id": job.id, "candidates": [
+            {"name": "Ada", "email": "ada@example.com", "phone": "08031234567"},
+            {"name": "Tunde", "email": "tunde@example.com"},
+        ]}, format="json")
+        self.assertEqual(r.status_code, 201, r.content)
+        Application.objects.create(job=job, email="TUNDE@example.com", first_name="Tunde", last_name="B", phone="08099999999", cv="x.pdf")
+        rows = {i["candidate_email"]: i for i in self.client.get("/api/v1/invites/").json()["data"]}
+        self.assertEqual(rows["ada@example.com"]["candidate_phone"], "08031234567")
+        self.assertEqual(rows["tunde@example.com"]["candidate_phone"], "08099999999")

@@ -41,6 +41,7 @@ class Invite(models.Model):
     # Candidate identity — no account, just name + email
     candidate_name = models.CharField(max_length=255)
     candidate_email = models.EmailField()
+    candidate_phone = models.CharField(max_length=50, blank=True)
 
     # Unique token embedded in the invite URL: /test/<token>
     token = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
@@ -77,6 +78,13 @@ class Invite(models.Model):
 
     def __str__(self):
         return f"{self.candidate_email} → {self.test.title} [{self.status}]"
+
+
+def expire_overdue_invites() -> int:
+    """Invites nobody opened before their expiry time → 'expired'."""
+    return Invite.objects.filter(
+        status=Invite.Status.PENDING, expires_at__lt=timezone.now(), session__isnull=True,
+    ).update(status=Invite.Status.EXPIRED)
 
     @property
     def is_valid(self):

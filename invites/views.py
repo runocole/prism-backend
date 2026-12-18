@@ -52,7 +52,7 @@ def wave_of(data):
     return w if 1 <= w <= 99 else None
 
 
-def get_or_refresh_invite(test, name, email, expires_at, user, job=None, opens_at=None, wave=None):
+def get_or_refresh_invite(test, name, email, expires_at, user, job=None, opens_at=None, wave=None, phone=""):
     """
     Sending a test again to the same person re-sends their EXISTING link
     (with the new expiry) instead of cancelling it, so every email they
@@ -78,12 +78,25 @@ def get_or_refresh_invite(test, name, email, expires_at, user, job=None, opens_a
                 # a new wave's window replaces the old one for someone who hasn't started
                 existing.expires_at = expires_at
         existing.wave = wave
-        existing.save(update_fields=["candidate_name", "expires_at", "job", "opens_at", "wave"])
+        if phone:
+            existing.candidate_phone = phone[:50]
+        existing.save(update_fields=["candidate_name", "candidate_phone", "expires_at", "job", "opens_at", "wave"])
         return existing
     return Invite.objects.create(
-        test=test, candidate_name=name, candidate_email=email,
+        test=test, candidate_name=name, candidate_email=email, candidate_phone=(phone or "")[:50],
         expires_at=expires_at, created_by=user, job=job, opens_at=opens_at, wave=wave,
     )
+
+
+def phone_book() -> dict:
+    """{(job_id, email): phone, (None, email): phone} from job applications."""
+    from jobs.models import Application
+    book = {}
+    for job_id, email, phone in Application.objects.exclude(phone="").values_list("job_id", "email", "phone"):
+        e = (email or "").lower()
+        book[(job_id, e)] = phone
+        book.setdefault((None, e), phone)
+    return book
 
 
 def _job_from(d):
@@ -96,14 +109,16 @@ class InviteListCreateView(APIView):
 
     def get(self, request):
         """List invites. Optional ?test_id= query param to filter by test."""
-        invites = Invite.objects.select_related("test")
+        from .models import expire_overdue_invites
+        expire_overdue_invites()
+        invites = Invite.objects.select_related("test", "job", "session")
 
         test_id = request.query_params.get("test_id")
         if test_id:
             invites = invites.filter(test_id=test_id)
 
         return success(
-            InviteSerializer(invites, many=True, context={"request": request}).data
+            InviteSerializer(invites, many=True, context={"request": request, "phones": phone_book()}).data
         )
 
     def post(self, request):
@@ -125,7 +140,7 @@ class InviteListCreateView(APIView):
         invite = get_or_refresh_invite(
             test, d["candidate_name"], d["candidate_email"],
             d.get("expires_at") or default_expiry(), request.user, job=_job_from(d),
-            opens_at=d.get("opens_at"), wave=wave_of(request.data),
+            opens_at=d.get("opens_at"), wave=wave_of(request.data), phone=d.get("candidate_phone", ""),
         )
 
         run_in_background(send_invite_emails, [invite.id])
@@ -182,6 +197,7 @@ class BatchInviteCreateView(APIView):
                     test, name, email,
                     expires_at or default_expiry(), request.user, job=job,
                     opens_at=d.get("opens_at"), wave=wave_of(request.data),
+                    phone=str(candidate.get("phone") or "").strip(),
                 )
             except Exception:
                 import logging

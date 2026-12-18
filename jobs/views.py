@@ -744,6 +744,7 @@ class BatchEmailView(APIView):
                 test=test,
                 candidate_name=f"{app.first_name} {app.last_name}".strip(),
                 candidate_email=app.email,
+                candidate_phone=app.phone or "",
                 created_by=request.user,
                 expires_at=expires_at,
                 opens_at=opens_at,

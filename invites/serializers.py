@@ -4,6 +4,7 @@ invites/serializers.py
 """
 
 from django.conf import settings
+from django.utils import timezone
 from rest_framework import serializers
 from .models import Invite
 
@@ -26,13 +27,20 @@ class InviteSerializer(serializers.ModelSerializer):
         session = getattr(obj, "session", None)
         if session is not None and session.status in ("submitted", "timed_out", "reviewed"):
             data["status"] = "submitted"
+        elif session is None and data["status"] == "pending" and obj.expires_at < timezone.now():
+            data["status"] = "expired"
+        # No phone typed in? Use the one from their job application
+        if not data.get("candidate_phone"):
+            phones = self.context.get("phones") or {}
+            email = (obj.candidate_email or "").lower()
+            data["candidate_phone"] = phones.get((obj.job_id, email)) or phones.get((None, email)) or ""
         return data
 
     class Meta:
         model = Invite
         fields = (
             "id", "test", "test_title", "test_job_role", "job", "job_title", "session_id", "candidate_name",
-            "candidate_email", "token", "status", "expires_at", "opens_at", "wave", "email_failed_at",
+            "candidate_email", "candidate_phone", "token", "status", "expires_at", "opens_at", "wave", "email_failed_at",
             "invite_url", "created_at",
         )
         read_only_fields = (
@@ -49,6 +57,7 @@ class SingleInviteCreateSerializer(serializers.Serializer):
     test_id = serializers.IntegerField()
     candidate_name = serializers.CharField(max_length=255)
     candidate_email = serializers.EmailField()
+    candidate_phone = serializers.CharField(max_length=50, required=False, allow_blank=True)
     expires_at = serializers.DateTimeField(required=False)
     opens_at = serializers.DateTimeField(required=False, allow_null=True)
     job_id = serializers.IntegerField(required=False, allow_null=True)
