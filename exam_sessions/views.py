@@ -239,6 +239,13 @@ class SubmitSessionView(APIView):
             return success("Already submitted.")
         if session.status == Session.Status.WAITING:
             return Response({"success": False, "error": "Your test hasn't been started yet."}, status=409)
+        # Never accept a hand-in with nothing in it while there's time left: it means the
+        # questions or the answers didn't reach us. (When time is up it's submitted anyway.)
+        if (session.status == Session.Status.IN_PROGRESS and not session.is_expired
+                and session.invite.test.questions.exists() and not session.answers.exists()):
+            return Response({"success": False, "code": "no_answers",
+                             "error": "We haven't received any of your answers yet. Check your internet connection, "
+                                      "wait a few seconds and press Submit now again."}, status=409)
 
         submit_session(session)
         return success("Test submitted successfully.")

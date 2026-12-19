@@ -491,3 +491,19 @@ class LateFinalSaveTests(TestCase):
         # but not minutes later
         Session.objects.filter(pk=self.session.pk).update(submitted_at=timezone.now() - timedelta(minutes=5))
         self.assertIn(self._save("changed").status_code, (400, 403))
+
+
+class EmptySubmitTests(TestCase):
+    def test_cannot_hand_in_nothing_while_time_is_left(self):
+        from assessments.models import Question
+        from rest_framework.test import APIClient
+        test = Test.objects.create(title="BDE", duration_mins=40)
+        q = Question.objects.create(test=test, type="short_answer", body="Why?", points=5)
+        inv = Invite.objects.create(test=test, candidate_name="S", candidate_email="s@example.com", status="active")
+        s = Session.objects.create(invite=inv, status=Session.Status.IN_PROGRESS)
+        c = APIClient()
+        c.credentials(HTTP_X_INVITE_TOKEN=str(inv.token))
+        r = c.post(f"/api/v1/sessions/{s.pk}/submit/", {}, format="json")
+        self.assertEqual(r.status_code, 409)
+        s.answers.create(question=q, response={"text": "Because"})
+        self.assertEqual(c.post(f"/api/v1/sessions/{s.pk}/submit/", {}, format="json").status_code, 200)
